@@ -213,6 +213,10 @@ details summary{font-size:14px;font-weight:600;padding:10px 0;color:var(--brand)
 .chip.sh .badge.st-red,.chip.sh .badge.st-blue,.chip.sh .badge.st-gray{font-size:15px}
 .chip.sh.on{background:var(--bg);color:var(--txt);border:2px solid var(--brand)}
 .colors{display:flex;gap:8px}
+.memoblk + .memoblk{border-top:1px solid var(--line);padding-top:10px;margin-top:4px}
+.memoblk .mrow{display:flex;gap:8px;align-items:flex-start}
+.memoblk textarea{flex:1;width:100%;resize:none}
+.memoblk .x{margin-top:6px}
 .cdot{width:30px;height:30px;border-radius:50%;border:2px solid var(--bg);box-shadow:0 0 0 1.5px var(--tap);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--sub);background:var(--bg2)}
 .cdot.on{box-shadow:0 0 0 3px var(--txt)}
 .inp:focus,textarea:focus{outline:0;box-shadow:0 0 0 3px rgba(61,109,242,.25)}
@@ -373,6 +377,20 @@ const SHIFT_STYLES = [
   ['yellow','노란 동그라미'],['dark','검은 동그라미'],['red','빨간 글자'],['blue','파란 글자'],
   ['gray','회색 글자'],['green','초록 동그라미'],['bluec','파란 동그라미'],['purple','보라 동그라미']];
 const MEMO_COLORS = [['none','글'],['blue',''],['orange',''],['green',''],['purple',''],['red',''],['gray','']];
+/* 메모: 첫 번째는 예전처럼 memo·color, 두 번째부터는 memos 에 {t:글, c:색} */
+const memoList = d => [{t:d.memo || '', c:d.color || 'none'}].concat(d.memos || []);
+function memoSet(d, i, f, v){
+  if(i === 0){ if(f === 't') d.memo = v; else d.color = v; }
+  else d.memos[i - 1][f] = v;
+}
+/* 빈 메모는 지우고 앞으로 당김 (저장할 때·다른 날짜) */
+function memoTidy(d){
+  const list = memoList(d).filter(m => m.t.trim());
+  delete d.memo; delete d.color; delete d.memos;
+  if(!list.length) return;
+  d.memo = list[0].t; if(list[0].c !== 'none') d.color = list[0].c;
+  if(list.length > 1) d.memos = list.slice(1).map(m => ({t:m.t, c:m.c}));
+}
 const COLOR_HEX = {blue:'#5b84f0',orange:'#e8590c',green:'#2fb176',purple:'#8a5cf5',red:'#e5484d',gray:'#9aa0a8'};
 const MODES = {add:'추가 근무', replace:'근무 대신', none:'기록만'};
 const GROUP_CLS = {replace:'rest', add:'work', none:''};
@@ -433,7 +451,7 @@ function defaults(){
         {id:'t10', name:'산업안전교육', mode:'none', start:'', end:'', credit:0},   // 근무는 그대로, 교육받는 날 기록 (보통 주간)
       ],
     },
-    days:{},      // 'YYYY-MM-DD': {shift, memo, color, hol, holName, entries:[{type,start,end,credit,note}]}
+    days:{},      // 'YYYY-MM-DD': {shift, memo, color, memos:[{t,c}](두 번째부터), hol, holName, entries:[{type,start,end,credit,note}]}
     monthMemo:{}, // 'YYYY-MM': '...'
   };
 }
@@ -1014,9 +1032,10 @@ function renderCal(){
       if(row && row.note) chips += `<div class="tm r">${esc(row.note)}</div>`;
     }
     let memoTop = '';
-    if(d.memo){ // 메모는 자르지 않고 줄을 바꿔 전부 보여 줌
-      if(!d.color || d.color === 'none') chips += `<div class="ev memo">${esc(d.memo)}</div>`;
-      else chips += `<div class="ev c-${d.color}">${esc(d.memo)}</div>`;
+    for(const m of memoList(d)){ // 메모는 자르지 않고 줄을 바꿔 전부 보여 줌
+      if(!m.t) continue;
+      if(m.c === 'none') chips += `<div class="ev memo">${esc(m.t)}</div>`;
+      else chips += `<div class="ev c-${m.c}">${esc(m.t)}</div>`;
     }
     h += `<div class="${cls.join(' ')}" data-k="${k}">
       <div class="top"><span class="d">${dd}</span>${label ? `<span class="hn">${esc(label)}</span>` : ''}${memoTop}</div>
@@ -1092,7 +1111,7 @@ function closeSheet(){
 }
 function saveDay(){
   if(!editK) return;
-  dclean(editK);
+  dclean(editK, true);
   const changed = dayDirty();
   draftOrig = S.days[editK] ? JSON.parse(JSON.stringify(S.days[editK])) : null;
   saveNow();
@@ -1106,10 +1125,10 @@ function hideSheet(){
   editK = null; draftOrig = null; renderCal(); if(page === 'stat') renderStat();
 }
 function dget(k){ return S.days[k] || (S.days[k] = {}); }
-function dclean(k){
+function dclean(k, final){
   const d = S.days[k]; if(!d) return;
   if(d.entries && !d.entries.length) delete d.entries;
-  if(!d.memo) { delete d.memo; delete d.color; }
+  if(final || k !== editK) memoTidy(d);   // 고치는 중에는 방금 만든 빈 메모 칸을 남겨 둠
   if(d.hol == null) delete d.holName;
   if(!Object.keys(d).length) delete S.days[k];
 }
@@ -1194,13 +1213,16 @@ function renderDay(){
     h += `</div>` + (cards[g.mode] || []).join('');
   }
 
-  h += `<h3>메모</h3><textarea class="inp" id="dmemo" rows="2" style="width:100%;resize:none" placeholder="예) 결혼식, 고정수">${esc(d.memo||'')}</textarea>`;
-  h += `<div class="row"><label>표시 색</label><div class="colors">`;
-  for(const [c2, lb] of MEMO_COLORS){
-    const on = (d.color || 'none') === c2;
-    h += `<button class="cdot ${on ? 'on' : ''}" data-act="color" data-v="${c2}" style="${COLOR_HEX[c2] ? 'background:' + COLOR_HEX[c2] : ''}">${lb}</button>`;
-  }
-  h += `</div></div>`;
+  h += `<h3>메모</h3>`;
+  memoList(d).forEach((m, mi) => {
+    h += `<div class="memoblk"><div class="mrow"><textarea class="inp" ${mi ? '' : 'id="dmemo" '}data-mi="${mi}" rows="2" placeholder="${mi ? '추가 메모' : '예) 결혼식, 고정수'}">${esc(m.t)}</textarea>`
+      + (mi ? `<button class="x" data-act="memodel" data-i="${mi}" aria-label="이 메모 지우기">✕</button>` : '') + `</div>`;
+    h += `<div class="row"><label>표시 색</label><div class="colors">`;
+    for(const [c2, lb] of MEMO_COLORS)
+      h += `<button class="cdot ${m.c === c2 ? 'on' : ''}" data-act="color" data-i="${mi}" data-v="${c2}" style="${COLOR_HEX[c2] ? 'background:' + COLOR_HEX[c2] : ''}">${lb}</button>`;
+    h += `</div></div></div>`;
+  });
+  h += `<button class="btn" data-act="memoadd" style="width:100%;margin-top:2px">+ 메모 추가</button>`;
 
   h += `<h3>이 날 시간</h3><div class="card">
     <div class="kv"><span>근무시간</span><span class="v">${fmtH(c.work)}시간</span></div>
@@ -1255,7 +1277,9 @@ function onSheet(ev){
     case 'eend': d.entries[i].end = el.value; break;
     case 'ecredit': d.entries[i].credit = el.value === '' ? 0 : Number(el.value); break;
     case 'enote': d.entries[i].note = el.value; dclean(k); save(); return; // 글자 칠 때는 다시 그리지 않음
-    case 'color': d.color = el.dataset.v; break;
+    case 'color': memoSet(d, i, 'c', el.dataset.v); break;
+    case 'memoadd': (d.memos = d.memos || []).push({t:'', c:'none'}); break;
+    case 'memodel': d.memos.splice(i - 1, 1); if(!d.memos.length) delete d.memos; break;
     case 'hol': {
       const builtin = !!HOLIDAYS[k];
       if(el.checked) d.hol = builtin ? undefined : true; else d.hol = builtin ? false : undefined;
@@ -1275,6 +1299,7 @@ function onSheet(ev){
   }
   if(act === 'estart' || act === 'eend' || act === 'ecredit' || act === 'erest'){ if(ev.type === 'change') renderDay(); return; }
   renderDay();
+  if(act === 'memoadd'){ const all = $('shBody').querySelectorAll('[data-mi]'); all[all.length - 1].focus(); } // 새 칸에 바로 쓰게
 }
 
 /* ───────── 화면: 시간 계산 ───────── */
@@ -1492,7 +1517,7 @@ function renderSet(){
     <div id="impBox" style="display:none"><textarea class="inp" id="impText" rows="5" style="width:100%" placeholder="내보낸 글을 여기에 붙여넣으세요"></textarea>
       <div class="row"><button class="btn pri" id="impGo">이 내용으로 바꾸기</button></div></div>
     <h3>초기화</h3><div class="row"><button class="btn warn" id="reset">모든 기록 지우기</button></div>
-    <div class="note" style="margin-top:20px">근무달력 5.6 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
+    <div class="note" style="margin-top:20px">근무달력 5.7 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
   $('setBody').innerHTML = h;
   renderPreview();
 }
@@ -1874,7 +1899,7 @@ function init(){
   $('shBody').addEventListener('click', onSheet);
   $('shBody').addEventListener('input', onSheet);
   $('shBody').addEventListener('change', onSheet);
-  $('shBody').addEventListener('input', e => { if(e.target.id === 'dmemo'){ const d = dget(editK); d.memo = e.target.value; dclean(editK); save(); } });
+  $('shBody').addEventListener('input', e => { const mi = e.target.dataset.mi; if(mi != null && editK){ const d = dget(editK); memoSet(d, Number(mi), 't', e.target.value); save(); } });
   $('meBody').addEventListener('input', onMe);
   $('meBody').addEventListener('change', onMe);
   $('meBody').addEventListener('click', onMe);
