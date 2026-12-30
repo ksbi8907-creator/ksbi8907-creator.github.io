@@ -1313,9 +1313,54 @@ function renderStat(){
   if(statTab === 'sum'){ renderSum(); return; }
   $('stitle').textContent = `${curY}. ${pad(curM)}`;
   const r = monthCalc(curY, curM);
-  const pay = payCalc(r), st = S.settings;
-  let h = '';
-  $('statBody').innerHTML = h + payCards(r, pay) + monthRest(r);
+  const pay = payCalc(r), open = !!($('statMore') || {}).open;
+  $('statBody').innerHTML = payBrief(r, pay)
+    + `<details id="statMore"${open ? ' open' : ''}><summary>자세히 보기</summary>${payCards(r, pay)}${monthRest(r)}</details>`;
+}
+const smallBadge = n => badgeHTML(n).replace('class="badge', 'style="width:24px;height:24px;font-size:13px;display:inline-flex;vertical-align:middle;margin-right:8px" class="badge');
+/* 추가근무 한 번에 받는 돈 (법정차액·야간수당 포함). 휴일근무는 「휴」 날 기준 */
+function workUnit(t, sd, pay){
+  const st = S.settings, H = m => Math.round(m / 60 * 100) / 100, hr = pay.legal || pay.hourly;
+  const m = shiftMeasure(todayKey(), sd), ot = Number(st.otRate) || 1.5, nt = Number(st.nightRate) || 0.5;
+  const night = pay.amt(hr, nt, H(m.night));
+  if(isDes(t)) return pay.amt(hr, ot, H(desOver(todayKey(), m.work))) + night;
+  if(t.name.indexOf('휴일근무') < 0) return pay.amt(hr, ot, H(m.work)) + night;
+  const h1 = Math.min(RULES.holidayBaseHours, H(m.work)), h2 = Math.round((H(m.work) - h1) * 100) / 100;
+  return pay.amt(hr, ot, h1) + pay.amt(hr, RULES.holidayMult2, h2) + night;
+}
+/* 첫 화면: 예상 급여 · 1시간 단가 · 근무 한 번 단가 · 쉬는 날 횟수만. 나머지는 「자세히 보기」 안에 */
+function payBrief(r, pay){
+  const st = S.settings, row = (l, v, sub) => `<div class="kv"><span>${l}${sub ? ` <span class="s">${sub}</span>` : ''}</span><span class="v">${v}</span></div>`;
+  let h = `<div class="card" style="margin-top:8px"><div class="kv"><span>${curM % 12 + 1}월 예상 ${pay.fixed ? '급여' : '수당'}</span><span class="s">세금 떼기 전</span></div>
+    <div style="font-size:30px;font-weight:700;letter-spacing:-.02em;color:var(--brand);font-variant-numeric:tabular-nums;margin:2px 0 4px">${won(pay.grand)}</div></div>`;
+  if(!pay.hourly && !pay.legal) h += `<div class="card"><div class="note">「내 정보」에 통상임금을 적으면 1시간 단가와 근무별 금액이 나옵니다.</div></div>`;
+  else h += `<div class="card">${row('내 1시간 단가', won(pay.legal || pay.hourly))}</div>`;
+  // 이번 달 횟수
+  const cnt = {}, rest = {};
+  for(let d = 1, last = new Date(curY, curM, 0).getDate(); d <= last; d++) for(const e of ((S.days[key(curY, curM, d)] || {}).entries || [])){
+    const t = typeDef(e.type);
+    if(t.mode === 'add'){ const c = e.type + '|' + (e.like || ''); cnt[c] = (cnt[c] || 0) + 1; }
+    else if(t.mode === 'replace') rest[e.type] = (rest[e.type] || 0) + LEAVE_AMT[partOf(e)];
+  }
+  const works = st.types.filter(t => t.mode === 'add').sort((a, b) => isDes(a) - isDes(b));
+  h += `<h3>근무 한 번에 받는 돈</h3><div class="card">`;
+  for(const t of works) for(const sd of st.shifts.filter(x => x.start && x.end)){
+    const n = cnt[t.id + '|' + sd.name], u = workUnit(t, sd, pay);
+    h += row(`${smallBadge(sd.name)}<span${isDes(t) ? ' class="des"' : ''}>${esc(t.name)}</span>`, u ? won(u) : pay.hourly || pay.legal ? '추가 수당 없음' : '-', n ? `이번 달 ${n}회` : '');
+  }
+  h += `</div><h3>쉬는 날</h3><div class="card">`;
+  const ll = leaveLeft();
+  const isLv = t => t.name.indexOf('연차') >= 0;
+  for(const t of st.types.filter(t => t.mode === 'replace').sort((a, b) => isLv(b) - isLv(a))){
+    const lv = isLv(t);
+    if(!lv && t.name !== '근무협조' && !rest[t.id]) continue;
+    h += row(esc(t.name), `${fmtN(rest[t.id] || 0)}${lv ? '개' : '회'}`, '이번 달');
+    if(lv){
+      if(ll) h += row('남은 연차', fmtN(ll.left) + '개');
+      if(pay.hourly) h += row('연차 1개 값', won((Number(st.wage) || 0) / (Number(st.wageDiv) || 209) * 8), '안 쓰면 받는 돈');
+    }
+  }
+  return h + `</div>`;
 }
 /* 근무한 달 → 다음 달 급여 예상 (고정급은 개인용 앱에만, 법정차액은 법정 시급을 적은 사람만) */
 function payCards(r, pay){
@@ -1336,16 +1381,6 @@ function payCards(r, pay){
     휴일근무수당은 「${RULES.holidayShift}」인 날만: ${RULES.holidayBaseHours}시간까지 1.5배(휴일1), 넘는 시간 2배(휴일2) · 「비」 날 휴일근무는 시간외<br>
     지정근무는 8.67시간 넘는 만큼만 초과 · 금액은 10원 아래 버림</div></div>`;
   if(pay.fixed) h += `<h3>고정급</h3><div class="card">${pay.fixedList.map(f => row(f[0], f[1])).join('')}</div>`;
-  // 휴일근무 하루 단가 (법정차액 포함)
-  const unitCards = st.shifts.filter(x => x.start && x.end).map(sd => {
-    const m = shiftMeasure(todayKey(), sd), hrs = Math.round(m.work / 60 * 100) / 100, nh = Math.round(m.night / 60 * 100) / 100;
-    const b = RULES.holidayBaseHours, h1 = Math.min(b, hrs), h2 = Math.round((hrs - h1) * 100) / 100;
-    const ot = Number(st.otRate) || 1.5, ntr = Number(st.nightRate) || 0.5;
-    const sum = hr => pay.amt(hr, ot, h1) + pay.amt(hr, RULES.holidayMult2, h2) + pay.amt(hr, ntr, nh);
-    return row(`${badgeHTML(sd.name).replace('class="badge', 'style="width:24px;height:24px;font-size:13px;display:inline-flex;vertical-align:middle;margin-right:6px" class="badge')}휴일근무 ${esc(sd.name)}간`,
-      sum(pay.legal || pay.hourly), `${h1}h×1.5${h2 ? ` + ${h2}h×2` : ''}${nh ? ` + 야간 ${nh}h×0.5` : ''}`);
-  }).join('');
-  h += `<div class="card"><div class="kv"><span>휴일근무 하루 단가 <span class="s">「휴」 날 기준${pay.legal ? ' · 법정차액 포함' : ''}</span></span></div>${unitCards}</div>`;
   return h;
 }
 function monthRest(r){
@@ -1521,7 +1556,7 @@ function renderSet(){
     <div id="impBox" style="display:none"><textarea class="inp" id="impText" rows="5" style="width:100%" placeholder="내보낸 글을 여기에 붙여넣으세요"></textarea>
       <div class="row"><button class="btn pri" id="impGo">이 내용으로 바꾸기</button></div></div>
     <h3>초기화</h3><div class="row"><button class="btn warn" id="reset">모든 기록 지우기</button></div>
-    <div class="note" style="margin-top:20px">근무달력 5.8 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
+    <div class="note" style="margin-top:20px">근무달력 5.9 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
   $('setBody').innerHTML = h;
   renderPreview();
 }
