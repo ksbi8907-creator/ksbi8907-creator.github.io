@@ -148,6 +148,7 @@ h3.gh.rest{color:var(--red)} h3.gh.work{color:var(--sat)}
 .chip.sh.work.des.on{background:var(--des);border-color:var(--des);color:#fff}
 .entry.work.des{border-color:var(--des)} .entry.des .eh{color:var(--des)}
 .cell .tm.d{color:var(--des)}
+.statgrid .stat{display:flex;flex-direction:column;justify-content:space-between}
 .cell .tm.pay{color:var(--txt);font-size:10px;font-weight:700;white-space:nowrap;margin:1px -3px 0}
 .wb.des.st-yellow{color:#0b6636} .wb.des.st-dark{color:#5fe0a0}
 #extraLine .d{color:var(--des)}
@@ -1416,7 +1417,7 @@ function monthRest(r){
   h += `<div class="statgrid">
     <div class="stat hi"><div class="l">초과근무</div><div class="n">${fmtH(Math.max(0, r.over))}<small>시간</small></div></div>
     <div class="stat"><div class="l">야간근무</div><div class="n">${fmtH(r.night)}<small>시간</small></div></div>
-    <div class="stat"><div class="l">휴일근무</div><div class="n">${fmtH(r.hol)}<small>시간</small></div></div>
+    <div class="stat"><div class="l">${S.settings.satIsHoliday ? '주말' : '일요일'}·공휴일에 일한 시간</div><div class="n">${fmtH(r.hol)}<small>시간</small></div></div>
     <div class="stat"><div class="l">총 근무</div><div class="n">${fmtH(r.work)}<small>시간</small></div></div>
   </div>`;
   h += `<div class="card">
@@ -1431,10 +1432,12 @@ function monthRest(r){
     ${Object.values(r.types).filter(t => t.mode === 'add').map(t => `<div class="kv"><span>${esc(t.name)} <span class="s">${t.n}회</span></span><span class="v">${fmtH(t.min)}시간</span></div>`).join('')}
     <div class="hr"></div>
     <div class="kv big"><span>초과근무 <span class="s">(휴일근무 제외 · 지정근무는 8.67시간 넘는 만큼)</span></span><span class="v">${fmtH(r.over)}시간</span></div>
-    ${r.extra ? '' : `<div class="note">이 달에 넣은 휴일근무·지정근무·근무협조가 없습니다.</div>`}`}
+    ${r.extra ? '' : `<div class="note">이 달에 넣은 휴일근무·지정근무가 없습니다.</div>`}`}
   </div>`;
-  const sc = S.settings.shifts.filter(s => s.start && s.end).map(s => `${badgeHTML(s.name)} <b>${r.shiftCount[s.name]||0}</b>회`).join(' &nbsp; ');
-  h += `<h3>근무 횟수</h3><div class="card" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${sc || '근무 종류에 시간이 없습니다'}</div>`;
+  // 원래 근무 횟수 + 추가로 한 휴일근무·지정근무 횟수
+  const sc = S.settings.shifts.filter(s => s.start && s.end).map(s => `<span>${smallBadge(s.name).replace('margin-right:8px', 'margin-right:6px')}<b>${r.shiftCount[s.name]||0}회</b></span>`)
+    .concat(Object.values(r.types).filter(t => t.mode === 'add').map(t => `<span${isDes(t) ? ' class="des"' : ''}>${esc(t.name)} <b>${t.n}회</b></span>`)).join('');
+  h += `<h3>근무 횟수</h3><div class="card"><div class="kv" style="justify-content:flex-start;align-items:center;gap:10px 18px;flex-wrap:wrap">${sc || '근무 종류에 시간이 없습니다'}</div></div>`;
   const tk = Object.keys(r.types);
   h += `<h3>근태</h3><div class="card">`;
   if(!tk.length) h += `<div class="note">이 달에 입력한 근태가 없습니다. 달력에서 날짜를 눌러 넣으세요.</div>`;
@@ -1454,11 +1457,11 @@ function monthRest(r){
   }
   h += `</table></details>`;
   h += `<h3>어떻게 계산하나요</h3><div class="note">
-    · 초과근무 = ${S.settings.otMethod === 'base' ? `실제 근무 + 연차 등 인정시간 − (공휴일 아닌 평일 수 × 하루 ${S.settings.baseHours}시간)` : '「추가 근무」로 넣은 근태(휴일근무·지정근무·근무협조)의 시간 합계'}<br>
+    · 초과근무 = ${S.settings.otMethod === 'base' ? `실제 근무 + 연차 등 인정시간 − (공휴일 아닌 평일 수 × 하루 ${S.settings.baseHours}시간)` : '「추가 근무」로 넣은 근태(휴일근무·지정근무)의 시간. 휴일근무수당으로 받는 시간은 빼고, 지정근무는 8.67시간 넘는 만큼만'}<br>
     · 야간 = ${S.settings.nightStart}~${S.settings.nightEnd} 사이 근무 (설정의 「야간 인정」이 있으면 그 값. 야간근무 기본 6시간)<br>
     · 반일·1/4연차를 쓴 날은 기관 분할연차 기준표 시간으로 계산합니다<br>
     · 연속 근무로 시간이 겹치면(주간 18:40 퇴근·야간 18:10 출근은 30분, 야간 09:10 퇴근·주간 09:00 출근은 10분) 추가근무 시간에서 뺍니다<br>
-    · 휴일 = 일요일·공휴일${S.settings.satIsHoliday ? '·토요일' : ''}(0시~24시) 안에 근무한 시간<br>
+    · 일요일·공휴일에 일한 시간 = 일요일·공휴일${S.settings.satIsHoliday ? '·토요일' : ''}(0시~24시) 안에 근무한 시간. 원래 근무도 들어가고, 지정근무는 뺍니다<br>
     · 밤을 넘기는 근무는 시작한 날의 달에 넣습니다<br>
     · 수당 계산 규칙은 기관마다 다를 수 있습니다. 설정에서 시간을 맞추고, 실제 지급액은 소속 기관 기준을 확인하세요.</div>`;
   return h;
@@ -1557,7 +1560,7 @@ function renderSet(){
 `;
 
   h += `<h3>근태 종류</h3><div class="hint">
-    · 추가 근무: 적은 시간만큼 근무시간에 더합니다 (휴일근무·지정근무·근무협조)<br>
+    · 추가 근무: 적은 시간만큼 근무시간에 더합니다 (휴일근무·지정근무)<br>
     · 근무 대신: 그날 교대근무를 빼고, 인정시간만큼 근무한 것으로 봅니다 (연차·공가)<br>
     · 기록만: 시간 계산에 넣지 않고 횟수만 셉니다</div>
 `;
@@ -1584,7 +1587,7 @@ function renderSet(){
     <div id="impBox" style="display:none"><textarea class="inp" id="impText" rows="5" style="width:100%" placeholder="내보낸 글을 여기에 붙여넣으세요"></textarea>
       <div class="row"><button class="btn pri" id="impGo">이 내용으로 바꾸기</button></div></div>
     <h3>초기화</h3><div class="row"><button class="btn warn" id="reset">모든 기록 지우기</button></div>
-    <div class="note" style="margin-top:20px">근무달력 6.1 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
+    <div class="note" style="margin-top:20px">근무달력 6.2 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
   $('setBody').innerHTML = h;
   renderPreview();
 }
