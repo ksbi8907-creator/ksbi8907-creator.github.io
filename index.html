@@ -148,6 +148,8 @@ h3.gh.rest{color:var(--red)} h3.gh.work{color:var(--sat)}
 .chip.sh.work.des.on{background:var(--des);border-color:var(--des);color:#fff}
 .entry.work.des{border-color:var(--des)} .entry.des .eh{color:var(--des)}
 .cell .tm.d{color:var(--des)}
+.slip .kv small{display:block;font-size:13px;color:var(--sub);line-height:1.4}
+.slip .kv span b{font-weight:600}
 .statgrid .stat{display:flex;flex-direction:column;justify-content:space-between}
 .cell .tm.pay{color:var(--txt);font-size:10px;font-weight:700;white-space:nowrap;margin:1px -3px 0}
 .wb.des.st-yellow{color:#0b6636} .wb.des.st-dark{color:#5fe0a0}
@@ -1338,13 +1340,39 @@ function workUnit(t, sd){
   if(isDes(t)) it.over = desOver(todayKey(), m.work);
   return payCalc(Object.assign({night:m.night}, addSplit(it, RULES.holidayShift))).total;   // 달력 칸 금액과 같은 계산
 }
-/* 첫 화면: 예상 급여 · 1시간 단가 · 근무 한 번 단가 · 쉬는 날 횟수만. 나머지는 「자세히 보기」 안에 */
+/* 수당 이름마다 어디서 나온 시간인지: 「원래 근무 8회 + 지정근무 1회」 */
+function paySources(r){
+  const src = {ot:{}, night:{}, hol:{}}, put = (g, n) => { src[g][n] = (src[g][n] || 0) + 1; };
+  for(const {c} of r.rows){
+    const adds = c.items.filter(it => it.mode === 'add');
+    if(c.night - adds.reduce((a, it) => a + it.night, 0) > 0) put('night', '원래 근무');
+    for(const it of adds){
+      const x = addSplit(it, c.shift);
+      if(it.night) put('night', it.name);
+      if(x.otOnly) put('ot', it.name);
+      if(x.hol1 + x.hol2) put('hol', it.name);
+    }
+  }
+  const txt = g => Object.entries(src[g]).map(([n, c]) => `${esc(n)} ${c}회`).join(' + ');
+  return {ot:txt('ot'), night:txt('night'), hol:txt('hol')};
+}
+/* 첫 화면 = 명세서 미리보기: 예상 급여 → 월급 구성(고정급 + 수당별 시간·금액) → 근무별 단가 → 쉬는 날. 나머지는 「자세히 보기」 안에 */
 function payBrief(r, pay){
   const st = S.settings, row = (l, v, sub) => `<div class="kv"><span>${l}${sub ? ` <span class="s">${sub}</span>` : ''}</span><span class="v">${v}</span></div>`;
-  let h = `<div class="card" style="margin-top:8px"><div class="kv"><span>${curM % 12 + 1}월 예상 ${pay.fixed ? '급여' : '수당'}</span><span class="s">세금 떼기 전</span></div>
+  const noWage = !pay.hourly && !pay.legal;
+  let h = `<div class="card" style="margin-top:8px"><div class="kv"><span>${curM % 12 + 1}월 예상 ${pay.fixed ? '급여' : '수당'}</span><span class="s">${curM}월 근무분 · 세금 떼기 전</span></div>
     <div style="font-size:30px;font-weight:700;letter-spacing:-.02em;color:var(--brand);font-variant-numeric:tabular-nums;margin:2px 0 4px">${won(pay.grand)}</div></div>`;
-  if(!pay.hourly && !pay.legal) h += `<div class="card"><div class="note">「내 정보」에 통상임금을 적으면 1시간 단가와 근무별 금액이 나옵니다.</div></div>`;
-  else h += `<div class="card">${row('내 1시간 단가', won(pay.legal || pay.hourly))}</div>`;
+  if(noWage) h += `<div class="card"><div class="note">「내 정보」에 통상임금을 적으면 수당 금액과 근무별 단가가 나옵니다.</div></div>`;
+  // 월급 구성: 줄을 모두 더하면 위 예상 급여와 같음 (법정차액은 각 수당에 합쳐서)
+  const it = pay.items, src = paySources(r);
+  const lines = [['야간근무수당', it[1].hours, it[1].lg, src.night], ['시간외근무수당', it[0].hours, it[0].lg, src.ot],
+    ['휴일근무수당', Math.round((it[2].hours + it[3].hours) * 100) / 100, it[2].lg + it[3].lg, src.hol]].filter(x => x[1]);
+  h += `<h3>${curM % 12 + 1}월 ${pay.fixed ? '월급' : '수당'} 구성</h3><div class="card slip">`;
+  if(pay.fixed) h += `<div class="kv"><span>고정급<small>기본급 등 매달 같은 돈</small></span><span class="v">${won(pay.fixed)}</span></div>`;
+  for(const [n, hrs, v, from] of lines) h += `<div class="kv"><span>${n} <b>${fmtN(hrs)}시간</b><small>${from}</small></span><span class="v">${noWage ? '-' : (pay.fixed ? '+ ' : '') + won(v)}</span></div>`;
+  if(!lines.length) h += `<div class="note">이 달은 수당이 붙는 근무가 없습니다.</div>`;
+  h += `<div class="hr"></div><div class="kv"><span>합계</span><span class="v">${won(pay.grand)}</span></div>
+    ${pay.diff ? `<div class="note">수당에는 법정차액 ${won(pay.diff)}이 들어 있습니다.</div>` : ''}</div>`;
   // 이번 달 횟수
   const cnt = {}, rest = {};
   for(let d = 1, last = new Date(curY, curM, 0).getDate(); d <= last; d++) for(const e of ((S.days[key(curY, curM, d)] || {}).entries || [])){
@@ -1353,7 +1381,7 @@ function payBrief(r, pay){
     else if(t.mode === 'replace') rest[e.type] = (rest[e.type] || 0) + LEAVE_AMT[partOf(e)];
   }
   const works = st.types.filter(t => t.mode === 'add').sort((a, b) => isDes(a) - isDes(b));
-  h += `<h3>근무 한 번에 받는 돈</h3><div class="card">`;
+  h += `<h3>근무별 단가</h3><div class="card">${noWage ? '' : row('내 1시간 단가', won(pay.legal || pay.hourly)) + '<div class="hr"></div>'}`;
   for(const t of works) for(const sd of st.shifts.filter(x => x.start && x.end)){
     const n = cnt[t.id + '|' + sd.name], u = workUnit(t, sd);
     h += row(`${smallBadge(sd.name)}<span${isDes(t) ? ' class="des"' : ''}>${esc(t.name)}</span>`, u ? won(u) : pay.hourly || pay.legal ? '추가 수당 없음' : '-', n ? `이번 달 ${n}회` : '');
@@ -1395,9 +1423,7 @@ function wageCard(pay){
 function payCards(r, pay){
   const st = S.settings;
   const row = (l, v, sub) => `<div class="kv"><span>${l}${sub ? ` <span class="s">${sub}</span>` : ''}</span><span class="v">${won(v)}</span></div>`;
-  let h = `<div class="card" style="margin-top:8px">
-    <div class="kv"><span>${curM}월 근무분 → <b>${curM % 12 + 1}월 급여</b> ${pay.fixed ? '' : '수당 '}예상 <span class="s">세금 떼기 전</span></span></div>
-    <div style="font-size:30px;font-weight:700;color:var(--brand);font-variant-numeric:tabular-nums;margin:2px 0 8px">${won(pay.grand)}</div>
+  let h = `<h3>회사 명세서처럼 나누면</h3><div class="card">
     ${pay.fixed ? row('고정급', pay.fixed, '매달 같음') : ''}${row(pay.fixed ? '수당' : '수당 합계', pay.allow, pay.merged ? '법정 시급 기준' : '회사 시급 기준')}${pay.legal && !pay.merged ? row('법정차액', pay.diff, `~${RULES.mergeYear - 1}년 따로 지급`) : ''}</div>`;
   h += wageCard(pay);
   h += `<h3>수당</h3><div class="card">`;
@@ -1587,7 +1613,7 @@ function renderSet(){
     <div id="impBox" style="display:none"><textarea class="inp" id="impText" rows="5" style="width:100%" placeholder="내보낸 글을 여기에 붙여넣으세요"></textarea>
       <div class="row"><button class="btn pri" id="impGo">이 내용으로 바꾸기</button></div></div>
     <h3>초기화</h3><div class="row"><button class="btn warn" id="reset">모든 기록 지우기</button></div>
-    <div class="note" style="margin-top:20px">근무달력 6.2 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
+    <div class="note" style="margin-top:20px">근무달력 6.3 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
   $('setBody').innerHTML = h;
   renderPreview();
 }
