@@ -148,6 +148,7 @@ h3.gh.rest{color:var(--red)} h3.gh.work{color:var(--sat)}
 .chip.sh.work.des.on{background:var(--des);border-color:var(--des);color:#fff}
 .entry.work.des{border-color:var(--des)} .entry.des .eh{color:var(--des)}
 .cell .tm.d{color:var(--des)}
+.cell .tm.pay{color:var(--txt);font-size:10px;font-weight:700;white-space:nowrap;margin:1px -3px 0}
 .wb.des.st-yellow{color:#0b6636} .wb.des.st-dark{color:#5fe0a0}
 #extraLine .d{color:var(--des)}
 .kv .des,table.sum td.des{color:var(--des)}
@@ -809,6 +810,23 @@ function desOver(k, work){
   const base = sd && sd.start && sd.end ? shiftMeasure(k, sd).work : 0;
   return Math.max(0, work - base);
 }
+/* 추가근무 하나를 시간외·휴일1·휴일2 로 나눔 (달 합계와 달력 칸 금액이 같은 규칙을 쓰게)
+   휴일근무수당은 원래 「휴」인 날만. 「비」 등 다른 날 휴일근무는 시간외로 (9월 명세서 검산) */
+function addSplit(it, shift){
+  if(it.name.indexOf('휴일근무') >= 0 && shift === RULES.holidayShift){
+    const h1 = Math.min(RULES.holidayBaseHours * 60, it.work);
+    return {otOnly:0, hol1:h1, hol2:it.work - h1};
+  }
+  return {otOnly:it.over != null ? it.over : it.work, hol1:0, hol2:0};   // 지정근무는 desOver
+}
+/* 그날 추가근무로 더 받는 돈 (시간외·휴일·야간 수당 + 법정차액) */
+function dayExtra(k){
+  const c = dayCalc(k), r = {otOnly:0, night:0, hol1:0, hol2:0};
+  for(const it of c.items) if(it.mode === 'add'){
+    const x = addSplit(it, c.shift); r.otOnly += x.otOnly; r.hol1 += x.hol1; r.hol2 += x.hol2; r.night += it.night;
+  }
+  return payCalc(r, Number(k.slice(0, 4))).total;
+}
 function monthCalc(y, m){
   const last = new Date(y, m, 0).getDate();
   const res = {work:0, night:0, hol:0, credit:0, extra:0, otOnly:0, hol1:0, hol2:0, extraNight:0, weekdays:0, shiftCount:{}, types:{}, rows:[]};
@@ -824,13 +842,7 @@ function monthCalc(y, m){
       t.n++; t.min += it.mode === 'replace' ? it.credit : it.work;
       if(it.mode === 'add'){
         res.extra += it.work; res.extraNight += it.night;
-        // 개인용: 휴일근무수당은 원래 「휴」인 날만. 「비」 등 다른 날 휴일근무는 시간외로 (9월 명세서 검산)
-        const holDay = c.shift === RULES.holidayShift;
-        if(it.name.indexOf('휴일근무') >= 0 && holDay){
-          const base = RULES.holidayBaseHours * 60;
-          res.hol1 += Math.min(base, it.work); res.hol2 += Math.max(0, it.work - base);
-        } else if(it.over != null) res.otOnly += it.over;   // 지정근무 (dayCalc 의 desOver)
-        else res.otOnly += it.work;
+        const x = addSplit(it, c.shift); res.otOnly += x.otOnly; res.hol1 += x.hol1; res.hol2 += x.hol2;
       }
     }
     if(c.work || c.credit || c.items.length) res.rows.push({k, c});
@@ -1035,6 +1047,7 @@ function renderCal(){
       const p = partOf(e), row = p !== 'full' ? partRow(effShift(k), p) : null;
       if(row && row.note) chips += `<div class="tm r">${esc(row.note)}</div>`;
     }
+    if((d.entries||[]).some(e => typeDef(e.type).mode === 'add')){ const x = dayExtra(k); if(x) chips += `<div class="tm pay">+${won(x)}</div>`; }
     let memoTop = '';
     for(const m of memoList(d)){ // 메모는 자르지 않고 줄을 바꿔 전부 보여 줌
       if(!m.t) continue;
@@ -1319,14 +1332,10 @@ function renderStat(){
 }
 const smallBadge = n => badgeHTML(n).replace('class="badge', 'style="width:24px;height:24px;font-size:13px;display:inline-flex;vertical-align:middle;margin-right:8px" class="badge');
 /* 추가근무 한 번에 받는 돈 (법정차액·야간수당 포함). 휴일근무는 「휴」 날 기준 */
-function workUnit(t, sd, pay){
-  const st = S.settings, H = m => Math.round(m / 60 * 100) / 100, hr = pay.legal || pay.hourly;
-  const m = shiftMeasure(todayKey(), sd), ot = Number(st.otRate) || 1.5, nt = Number(st.nightRate) || 0.5;
-  const night = pay.amt(hr, nt, H(m.night));
-  if(isDes(t)) return pay.amt(hr, ot, H(desOver(todayKey(), m.work))) + night;
-  if(t.name.indexOf('휴일근무') < 0) return pay.amt(hr, ot, H(m.work)) + night;
-  const h1 = Math.min(RULES.holidayBaseHours, H(m.work)), h2 = Math.round((H(m.work) - h1) * 100) / 100;
-  return pay.amt(hr, ot, h1) + pay.amt(hr, RULES.holidayMult2, h2) + night;
+function workUnit(t, sd){
+  const m = shiftMeasure(todayKey(), sd), it = {name:t.name, work:m.work};
+  if(isDes(t)) it.over = desOver(todayKey(), m.work);
+  return payCalc(Object.assign({night:m.night}, addSplit(it, RULES.holidayShift))).total;   // 달력 칸 금액과 같은 계산
 }
 /* 첫 화면: 예상 급여 · 1시간 단가 · 근무 한 번 단가 · 쉬는 날 횟수만. 나머지는 「자세히 보기」 안에 */
 function payBrief(r, pay){
@@ -1345,7 +1354,7 @@ function payBrief(r, pay){
   const works = st.types.filter(t => t.mode === 'add').sort((a, b) => isDes(a) - isDes(b));
   h += `<h3>근무 한 번에 받는 돈</h3><div class="card">`;
   for(const t of works) for(const sd of st.shifts.filter(x => x.start && x.end)){
-    const n = cnt[t.id + '|' + sd.name], u = workUnit(t, sd, pay);
+    const n = cnt[t.id + '|' + sd.name], u = workUnit(t, sd);
     h += row(`${smallBadge(sd.name)}<span${isDes(t) ? ' class="des"' : ''}>${esc(t.name)}</span>`, u ? won(u) : pay.hourly || pay.legal ? '추가 수당 없음' : '-', n ? `이번 달 ${n}회` : '');
   }
   h += `</div><h3>쉬는 날</h3><div class="card">`;
@@ -1556,7 +1565,7 @@ function renderSet(){
     <div id="impBox" style="display:none"><textarea class="inp" id="impText" rows="5" style="width:100%" placeholder="내보낸 글을 여기에 붙여넣으세요"></textarea>
       <div class="row"><button class="btn pri" id="impGo">이 내용으로 바꾸기</button></div></div>
     <h3>초기화</h3><div class="row"><button class="btn warn" id="reset">모든 기록 지우기</button></div>
-    <div class="note" style="margin-top:20px">근무달력 5.9 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
+    <div class="note" style="margin-top:20px">근무달력 6.0 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
   $('setBody').innerHTML = h;
   renderPreview();
 }
