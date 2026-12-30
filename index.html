@@ -117,6 +117,8 @@ header .sp{flex:1}
 .ev.c-green{background:var(--green);color:#fff} .ev.c-purple{background:var(--purple);color:#fff}
 .ev.c-red{background:var(--red);color:#fff} .ev.c-gray{background:#9aa0a8;color:#fff}
 .ev.att{background:none;color:var(--gray);border:1px solid var(--gray);text-align:center}
+.ev.att.nt{white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+.cell .tm.nt{font-size:10.5px;line-height:1.35;word-break:keep-all}
 .ev.att.rest{color:var(--red);border-color:var(--red)}
 .ev.att.work{color:var(--sat);border-color:var(--sat)}
 /* 근태 아래 작은 출퇴근 시각 */
@@ -1043,9 +1045,12 @@ function renderCal(){
       if(t.mode === 'add'){ // 휴일근무·지정근무: 카드 아래 작게 출퇴근 시각
         const ed = entryDef(e);
         if(ed.start && ed.end) chips += `<div class="tm ${isDes(t) ? 'd' : 'w'}">${esc(ed.start)}~<wbr>${esc(ed.end)}</div>`;
+        if((e.note || '').trim()) chips += `<div class="tm nt ${isDes(t) ? 'd' : 'w'}">${esc(e.note.trim())}</div>`;
         continue;
       }
-      chips += `<div class="ev att ${GROUP_CLS[t.mode] || ''}">${esc(shortName(t, e))}</div>`;
+      // 근태 메모가 있으면 이름 뒤에 붙임: 협조-노사협의
+      const nt = (e.note || '').trim();
+      chips += `<div class="ev att${nt ? ' nt' : ''} ${GROUP_CLS[t.mode] || ''}">${esc(shortName(t, e))}${nt ? '-<wbr>' + esc(nt) : ''}</div>`;
       // 반차·반반차: 바뀐 출근·퇴근 시각 (예: 14:20 출근)
       const p = partOf(e), row = p !== 'full' ? partRow(effShift(k), p) : null;
       if(row && row.note) chips += `<div class="tm r">${esc(row.note)}</div>`;
@@ -1613,7 +1618,7 @@ function renderSet(){
     <div id="impBox" style="display:none"><textarea class="inp" id="impText" rows="5" style="width:100%" placeholder="내보낸 글을 여기에 붙여넣으세요"></textarea>
       <div class="row"><button class="btn pri" id="impGo">이 내용으로 바꾸기</button></div></div>
     <h3>초기화</h3><div class="row"><button class="btn warn" id="reset">모든 기록 지우기</button></div>
-    <div class="note" style="margin-top:20px">근무달력 6.3 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
+    <div class="note" style="margin-top:20px">근무달력 6.4 · 기록은 이 휴대폰 안에만 저장됩니다.</div>`;
   $('setBody').innerHTML = h;
   renderPreview();
 }
